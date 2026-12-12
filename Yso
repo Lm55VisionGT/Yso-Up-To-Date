@@ -1,0 +1,302 @@
+-- Carrega a biblioteca Rayfield
+local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
+
+-- Serviços do Roblox
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local player = Players.LocalPlayer
+local mouse = player:GetMouse()
+
+-- Configurações do Farm A -> B
+local A = Vector3.new(-3743, 18, -6409)
+local B = Vector3.new(-3292, 21, 2070)
+
+-- Configuração da Área do Auto Drift (Retângulo)
+local P1 = Vector3.new(-1390, 10, -632)
+local P2 = Vector3.new(-1118, 10, -1134)
+
+local centroX = (P1.X + P2.X) / 2
+local centroZ = (P1.Z + P2.Z) / 2
+local centroY = 10
+local centroCirculo = Vector3.new(centroX, centroY, centroZ)
+
+local largura = math.abs(P1.X - P2.X)
+local comprimento = math.abs(P1.Z - P2.Z)
+local raioCirculo = (math.min(largura, comprimento) / 2) - 15 
+
+local velocidade = 50
+local destino = B
+local conexaoFarm = nil
+local conexaoDrift = nil
+local conexaoNoclip = nil
+
+-- Variável para controlar o Toggle do Bloco Neon
+local blocoNeonAtivo = false
+
+-- Função para encontrar o veículo ou o personagem
+local function getTargetPart()
+	local char = player.Character
+	if not char then return nil end
+	
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	if humanoid and humanoid.SeatPart then
+		local seat = humanoid.SeatPart
+		local vehicle = seat.Parent
+		if vehicle:IsA("Model") then
+			return vehicle.PrimaryPart or vehicle:FindFirstChildWhichIsA("BasePart") or seat
+		else
+			return seat
+		end
+	else
+		return char:FindFirstChild("HumanoidRootPart")
+	end
+end
+
+-- Função de Noclip (Apenas para o Player)
+local function ativarNoclip()
+	if conexaoNoclip then conexaoNoclip:Disconnect() end
+	
+	conexaoNoclip = RunService.Stepped:Connect(function()
+		local char = player.Character
+		if not char then return end
+		
+		for _, p in ipairs(char:GetDescendants()) do
+			if p:IsA("BasePart") then
+				p.CanCollide = false
+			end
+		end
+	end)
+end
+
+local function desativarNoclip()
+	if conexaoNoclip then
+		conexaoNoclip:Disconnect()
+		conexaoNoclip = nil
+	end
+end
+
+-- Parar o Farm A -> B
+local function pararFarm()
+	desativarNoclip()
+	if conexaoFarm then
+		conexaoFarm:Disconnect()
+		conexaoFarm = nil
+	end
+end
+
+-- Iniciar o Farm A -> B
+local function iniciarFarm()
+	pararFarm()
+	if conexaoDrift then
+		conexaoDrift:Disconnect()
+		conexaoDrift = nil
+	end
+	ativarNoclip()
+
+	local target = getTargetPart()
+	if target then
+		local posAtual = target.Position
+		if target.Parent and target.Parent:IsA("Model") and target.Parent.PrimaryPart then
+			posAtual = target.Parent.PrimaryPart.Position
+		end
+		
+		local pertoDeA = (posAtual - A).Magnitude < (posAtual - B).Magnitude
+		destino = pertoDeA and B or A
+	end
+
+	conexaoFarm = RunService.Heartbeat:Connect(function(dt)
+		local target = getTargetPart()
+		if not target then return end
+
+		local modeloCarro = nil
+		local parteMovimento = target
+		if target.Parent and target.Parent:IsA("Model") and target.Parent.PrimaryPart then
+			modeloCarro = target.Parent
+			parteMovimento = modeloCarro.PrimaryPart
+		end
+
+		local falta = destino - parteMovimento.Position
+		local distancia = falta.Magnitude
+		local passo = velocidade * dt
+
+		if distancia <= passo then
+			local novoCFrame = CFrame.new(destino)
+			if modeloCarro then
+				modeloCarro:SetPrimaryPartCFrame(novoCFrame)
+			else
+				parteMovimento.CFrame = novoCFrame
+			end
+			destino = (destino == B) and A or B
+		else
+			local direcao = falta.Unit
+			local velocidadeVetorial = direcao * velocidade
+			
+			if modeloCarro then
+				parteMovimento.AssemblyLinearVelocity = Vector3.new(velocidadeVetorial.X, 0, velocidadeVetorial.Z)
+				parteMovimento.AssemblyAngularVelocity = Vector3.zero
+				
+				local plano = Vector3.new(direcao.X, 0, direcao.Z)
+				if plano.Magnitude > 0.01 then
+					local posAtual = parteMovimento.Position
+					parteMovimento.CFrame = CFrame.lookAt(posAtual, posAtual + plano)
+				end
+			else
+				parteMovimento.AssemblyLinearVelocity = velocidadeVetorial
+				local plano = Vector3.new(direcao.X, 0, direcao.Z)
+				if plano.Magnitude > 0.01 then
+					local posAtual = parteMovimento.Position
+					parteMovimento.CFrame = CFrame.lookAt(posAtual, posAtual + plano)
+				end
+			end
+		end
+	end)
+end
+
+-- Iniciar o Auto Drift Circular
+local function iniciarDrift()
+	pararFarm()
+	if conexaoDrift then
+		conexaoDrift:Disconnect()
+		conexaoDrift = nil
+	end
+	ativarNoclip()
+
+	local angulo = 0
+
+	conexaoDrift = RunService.Heartbeat:Connect(function(dt)
+		local target = getTargetPart()
+		if not target then return end
+
+		local modeloCarro = nil
+		local parteMovimento = target
+		if target.Parent and target.Parent:IsA("Model") and target.Parent.PrimaryPart then
+			modeloCarro = target.Parent
+			parteMovimento = modeloCarro.PrimaryPart
+		end
+
+		local velocidadeAngular = (velocidade / raioCirculo)
+		angulo = angulo + (velocidadeAngular * dt)
+
+		local x = centroCirculo.X + math.cos(angulo) * raioCirculo
+		local z = centroCirculo.Z + math.sin(angulo) * raioCirculo
+		local novaPosicao = Vector3.new(x, centroY, z)
+		
+		local xFuturo = centroCirculo.X + math.cos(angulo + 0.1) * raioCirculo
+		local zFuturo = centroCirculo.Z + math.sin(angulo + 0.1) * raioCirculo
+		local posFutura = Vector3.new(xFuturo, centroY, zFuturo)
+
+		local novoCFrame = CFrame.new(novaPosicao, posFutura) * CFrame.Angles(0, math.rad(180 + 45), 0)
+
+		if modeloCarro then
+			modeloCarro:SetPrimaryPartCFrame(novoCFrame)
+			parteMovimento.AssemblyLinearVelocity = Vector3.zero
+			parteMovimento.AssemblyAngularVelocity = Vector3.zero
+		else
+			parteMovimento.CFrame = novoCFrame
+			parteMovimento.AssemblyLinearVelocity = Vector3.zero
+		end
+	end)
+end
+
+-- Função do Bloco Neon com a sua lógica exata
+local function criarBloco(posicao)
+    local bloco = Instance.new("Part")
+
+    bloco.Name = "BlocoNeon"
+    bloco.Size = Vector3.new(5, 100, 5)
+    bloco.Position = posicao + Vector3.new(0, 50, 0)
+
+    bloco.Anchored = true
+    bloco.Material = Enum.Material.Neon
+    bloco.Color = Color3.fromRGB(0, 255, 255)
+
+    bloco.Parent = workspace
+end
+
+mouse.Button1Down:Connect(function()
+    if blocoNeonAtivo and mouse.Target then
+        criarBloco(mouse.Hit.Position)
+    end
+end)
+
+-- Parar todos os loops
+local function pararTudo()
+	pararFarm()
+	if conexaoDrift then
+		conexaoDrift:Disconnect()
+		conexaoDrift = nil
+	end
+end
+
+player.CharacterAdded:Connect(pararTudo)
+
+-- ===== INTERFACE RAYFIELD =====
+
+local window = Rayfield:CreateWindow({
+    name = "55'D Hub",
+    subtitle = "Farmer",
+    sidebarLayout = true,
+})
+
+-- ABA 1: FARMING
+local tabFarm = window:CreateTab({ name = "Admin", icon = 4483362458 })
+
+tabFarm:CreateToggle({
+    name = "Farm (Carro/Pé)",
+    CurrentValue = false,
+    Flag = "FarmToggle",
+    Callback = function(Value)
+        if Value then
+            iniciarFarm()
+        else
+            pararFarm()
+        end
+    end,
+})
+
+tabFarm:CreateSlider({
+    name = "Velocidade",
+    Range = {10, 200},
+    Increment = 1,
+    Suffix = " Studs/s",
+    CurrentValue = 50,
+    Flag = "VelocidadeSlider",
+    Callback = function(Value)
+        velocidade = Value
+    end,
+})
+
+tabFarm:CreateToggle({
+    name = "Auto Drift (Círculo)",
+    CurrentValue = false,
+    Flag = "DriftToggle",
+    Callback = function(Value)
+        if Value then
+            iniciarDrift()
+        else
+            if conexaoDrift then
+                conexaoDrift:Disconnect()
+                conexaoDrift = nil
+            end
+            desativarNoclip()
+        end
+    end,
+})
+
+tabFarm:CreateToggle({
+    name = "Criar Bloco Neon ao Clicar",
+    CurrentValue = false,
+    Flag = "NeonToggle",
+    Callback = function(Value)
+        blocoNeonAtivo = Value
+    end,
+})
+
+-- ABA 2: CRÉDITOS
+local tabCreditos = window:CreateTab({ name = "Créditos", icon = 4483362458 })
+
+tabCreditos:CreateParagraph({
+    Title = "55'D Hub - Créditos",
+    Content = "Criado por: Você\nColaboradores: Claude & Grok AI\n\nAgradecimentos Especiais:\nGemini (Google) - Responsável por fazer a grande maioria da estrutura e desenvolvimento do código!"
+})
